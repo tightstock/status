@@ -60,6 +60,36 @@ jobs:
           }))
           hdr = {k: headers.get(k) for k in interesting if headers.get(k)}
           print("HEADERS", json.dumps(hdr))
+          kind = "fine_grained" if token.startswith("github_pat_") else ("classic" if token.startswith("ghp_") else "other")
+          edges = [ord(token[0]), ord(token[-1])] if token else []
+          print("TOKEN_SHAPE", json.dumps({
+              "kind": kind,
+              "length": len(token),
+              "has_whitespace": any(ch.isspace() for ch in token),
+              "edge_codepoints": edges,
+          }))
+          sha_status, sha_raw, _ = call("GET", "https://api.github.com/repos/tightstock/status/commits/master")
+          sha = ""
+          try:
+              sha = json.loads(sha_raw).get("sha") or ""
+          except Exception:
+              sha = ""
+          print("MASTER_SHA_STATUS", sha_status, "sha_prefix", sha[:7])
+          contents_status, contents_raw, contents_headers = call(
+              "GET", "https://api.github.com/repos/tightstock/status/contents/.upptimerc.yml"
+          )
+          print("CONTENTS_READ", contents_status, "accepted", contents_headers.get("x-accepted-github-permissions"))
+          ref_status, ref_raw, ref_headers = call(
+              "POST",
+              "https://api.github.com/repos/tightstock/status/git/refs",
+              {"ref": "refs/heads/ci/pat-api-check", "sha": sha},
+          )
+          message = ""
+          try:
+              message = json.loads(ref_raw).get("message", "")
+          except Exception:
+              message = redact(ref_raw)[:240]
+          print("CONTENTS_WRITE_REF", ref_status, "accepted", ref_headers.get("x-accepted-github-permissions"), "message", message)
           PY
           git config user.email "73812536+upptime-bot@users.noreply.github.com"
           git config user.name "Upptime Bot"
