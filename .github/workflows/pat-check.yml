@@ -1,0 +1,83 @@
+name: PAT permission check
+on:
+  repository_dispatch:
+    types: [pat_check]
+jobs:
+  check:
+    name: Check GH_PAT access
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: master
+          token: ${{ secrets.GH_PAT }}
+      - name: Report repository permissions and a non-workflow push
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          set +x
+          python3 << 'PY'
+          import json, os, urllib.request, urllib.error
+          token = os.environ.get("GH_PAT") or ""
+          def redact(text):
+              if token and token in text:
+                  text = text.replace(token, "[REDACTED]")
+              return text
+          def call(method, url, body=None):
+              data = None if body is None else json.dumps(body).encode()
+              req = urllib.request.Request(url, data=data, method=method)
+              req.add_header("Authorization", "Bearer " + token)
+              req.add_header("Accept", "application/vnd.github+json")
+              req.add_header("X-GitHub-Api-Version", "2022-11-28")
+              if data is not None:
+                  req.add_header("Content-Type", "application/json")
+              try:
+                  with urllib.request.urlopen(req) as resp:
+                      raw = resp.read().decode()
+                      headers = {k.lower(): v for k, v in resp.headers.items()}
+                      return resp.status, raw, headers
+              except urllib.error.HTTPError as e:
+                  raw = e.read().decode()
+                  headers = {k.lower(): v for k, v in e.headers.items()}
+                  return e.code, raw, headers
+          interesting = ("x-accepted-github-permissions", "x-oauth-scopes", "x-github-sso")
+          status, raw, headers = call("GET", "https://api.github.com/user")
+          try:
+              user = json.loads(raw)
+          except Exception:
+              user = {"unparsed": redact(raw)[:300]}
+          print("USER", status, json.dumps({k: user.get(k) for k in ("login", "type", "message")}))
+          status, raw, headers = call("GET", "https://api.github.com/repos/tightstock/status")
+          try:
+              repo = json.loads(raw)
+          except Exception:
+              repo = {"unparsed": redact(raw)[:300]}
+          print("REPO", status, json.dumps({
+              "full_name": repo.get("full_name"),
+              "permissions": repo.get("permissions"),
+              "message": repo.get("message"),
+          }))
+          hdr = {k: headers.get(k) for k in interesting if headers.get(k)}
+          print("HEADERS", json.dumps(hdr))
+          PY
+          git config user.email "73812536+upptime-bot@users.noreply.github.com"
+          git config user.name "Upptime Bot"
+          git checkout -b ci/pat-write-check
+          printf '%s\n' 'temporary write check' > .pat-write-check
+          git add .pat-write-check
+          git commit -m "Temporary PAT write check"
+          set +e
+          git push origin ci/pat-write-check > /tmp/push.out 2>&1
+          code=$?
+          set -e
+          python3 - << 'PY'
+          import os
+          token = os.environ.get("GH_PAT") or ""
+          text = open("/tmp/push.out", encoding="utf-8", errors="replace").read()
+          if token:
+              text = text.replace(token, "[REDACTED]")
+          print("PUSH_EXIT", os.environ.get("code", ""))
+          print(text)
+          PY
+          echo "PUSH_CODE ${code}"
